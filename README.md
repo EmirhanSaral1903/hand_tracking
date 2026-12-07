@@ -10,22 +10,32 @@ pip install -r requirements.txt
 
 İlk çalıştırmada `hand_landmarker.task` modeli (~7 MB) otomatik olarak script klasörüne indirilir.
 
-## Scriptler
+## Çalıştırma
+
+```bash
+python main.py
+```
+
+Tüm efektler tek uygulamada; modlar arasında `1`–`5` tuşlarıyla geçilir.
+
+| Mod | Ad | Açıklama |
+|---|---|---|
+| `1` | Işın | İki el arasında parlayan ışınlar, el iskeleti ve parmak ışınları |
+| `2` | İskelet | Renk geçişli parlayan el iskeleti |
+| `3` | Parlama | İskelet + parmak uçları arası ağ + çimdik köprüsü (varsayılan) |
+| `4` | Parçacık | Parmak uçlarından saçılan parçacıklar |
+| `5` | İz | Parmak uçları ekranda sönümlenen iz bırakır |
 
 | Dosya | Açıklama |
 |---|---|
-| `hand_tracking_like_starwars.py` | İki el arasında parlayan ışınlar, el iskeleti, jest algılama (Fist, Peace, Pointing...) |
-| `hand_tracking_effects_cont.py` | Efekt modları + havada yazı: tek parmakla yaz, yumrukla sil, çizimler 15 sn sonra solar |
-| `hand_tracking_effects_maybetter.py` | Parçacık efektleri + hıza duyarlı fırça ile çizim |
+| `main.py` | Birleşik uygulama (efektler, çizim, HUD, komut satırı) |
 | `hand_common.py` | Ortak yardımcılar (model indirme, kamera, jest tespiti, FPS) |
-
-```bash
-python hand_tracking_effects_cont.py
-```
 
 ## Jestler
 
-- **Tek işaret parmağı** → çizim / yazı
+Jestler her modda çalışır, `G` tuşuyla kapatılabilir.
+
+- **Tek işaret parmağı** → havada yazı/çizim (hıza duyarlı fırça, varsayılan 15 sn sonra solar)
 - **Yumruk** → silgi
 - **Diğer** → seçili efekt modu
 
@@ -33,16 +43,51 @@ python hand_tracking_effects_cont.py
 
 | Tuş | İşlev |
 |---|---|
-| `1` `2` `3` | Mod: İskelet / Parlama / İz |
+| `1`–`5` | Efekt modu |
 | `R` | Renk paletini değiştir |
-| `T` | Parmak izini aç/kapa (`effects_cont`) |
+| `T` | Parmak izini aç/kapa |
+| `G` | Jestle çizim/silgiyi aç/kapa |
+| `H` | Bilgi panelini (HUD) gizle/göster |
 | `C` | Çizimi temizle |
-| `S` | Ekran görüntüsü kaydet (`cizim_*.png`) |
+| `S` | Ekran görüntüsü kaydet (`cizim_*.png`, HUD olmadan) |
 | `Q` / `ESC` | Çıkış |
+
+## Komut satırı ayarları
+
+```bash
+python main.py --help
+python main.py --mode 1 --camera 1 --width 960 --height 540
+python main.py --camera video.mp4 --no-mirror
+```
+
+| Argüman | Varsayılan | Açıklama |
+|---|---|---|
+| `--camera` | `0` | Kamera numarası ya da video dosyası yolu |
+| `--width` / `--height` | `1280` / `720` | Görüntü çözünürlüğü (düşük donanımda `960 540` deneyin) |
+| `--fps` | `60` | İstenen kamera FPS'i |
+| `--no-mirror` | kapalı | Görüntüyü aynalama |
+| `--hands` | `2` | Aynı anda takip edilecek el sayısı (1–4) |
+| `--det-conf` / `--track-conf` | `0.65` / `0.55` | Algılama / takip güven eşiği (0–1) |
+| `--mode` | `3` | Başlangıç modu (1–5) |
+| `--palette` | `Neon` | Başlangıç paleti: `Neon`, `Ates`, `Matrix`, `Plazma` |
+| `--draw-life` | `15` | Çizimlerin ekranda kalma süresi (sn) |
+| `--no-draw` / `--no-trail` / `--no-hud` | kapalı | Çizimi / parmak izini / HUD'u kapalı başlat |
+| `--save-dir` | script klasörü | `S` ile kaydedilen görüntülerin klasörü |
 
 ## Yapılan iyileştirmeler
 
-### Tüm scriptler (ortak `hand_common.py` modülü)
+### Birleşik uygulama ve komut satırı (v2)
+- Üç ayrı script (`hand_tracking_like_starwars.py`, `hand_tracking_effects_cont.py`, `hand_tracking_effects_maybetter.py`) tek bir `main.py` altında birleştirildi. Her birinin efektleri artık 1–5 arasındaki modlardan biri; eski dosyalar git geçmişinde duruyor.
+- Havada yazı/silgi artık her modda çalışıyor (önceden yalnızca iki scriptte vardı) ve `G` ile kapatılabiliyor. Fırça, `maybetter`'daki yumuşatmalı ve hıza duyarlı kalınlığı kullanıyor.
+- Işın modunda (1) yazı yazan el ışınlara katılmıyor; iki el de efekt jestindeyse ışınlar çiziliyor.
+- Jest adları (Fist, Peace, Rock…) HUD'da her modda gösteriliyor.
+- Komut satırı ayarları eklendi: kamera/video dosyası, çözünürlük, FPS, ayna, el sayısı, güven eşikleri, başlangıç modu/paleti, çizim süresi, kayıt klasörü. Hatalı değerler açık bir mesajla reddediliyor.
+- `H` ile HUD gizleme eklendi; parmak izleri kararmak yerine parlayarak sönüyor; aynı saniyede yapılan kayıtlar birbirinin üstüne yazılmıyor.
+
+
+### İlk sürüm iyileştirmeleri
+
+#### Tüm scriptler (ortak `hand_common.py` modülü)
 - **Model indirme:** Model artık çalışma klasörüne değil, script klasörüne iniyor. İndirme yarıda kalırsa bozuk dosya bırakmıyor (`.part` dosyası), hata açıkça yazılıyor.
 - **Kamera kontrolü:** Kamera açılamazsa program sessizce kapanmak yerine anlaşılır bir hata veriyor. Windows'ta daha hızlı açılan DirectShow ve MJPG kullanılıyor.
 - **Zaman damgası:** MediaPipe'a giden zaman damgası her karede kesin olarak artıyor. Eskiden `time.time()` (programı çökertebiliyordu) ya da sahte `+=30` kullanılıyordu.
@@ -53,7 +98,7 @@ python hand_tracking_effects_cont.py
 - **Kapanış:** Pencere X ile kapatılınca program da kapanıyor; kamera ve model her durumda (`try/finally`) düzgün bırakılıyor.
 - Kod tekrarı kaldırıldı, kullanılmayan import ve değişkenler temizlendi.
 
-### `hand_tracking_effects_maybetter.py`
+#### `hand_tracking_effects_maybetter.py`
 - Dosya adındaki yazım hatası düzeltildi (`hand_tracikg_...` → `hand_tracking_...`).
 - **Renk hatası:** Çizim renkleri ters çıkıyordu (BGR/RGB karışması), düzeltildi.
 - **Mod 3:** İz katmanı el ekrandayken hiç sönmüyor ve ekranı dolduruyordu, artık her karede sönüyor.
@@ -62,18 +107,18 @@ python hand_tracking_effects_cont.py
 - **Performans:** Maske ve sönümleme işlemleri OpenCV'ye taşındı; çizim süresi ~12 FPS'ten ~40 FPS'e çıktı.
 - `S` ile kaydetme, bildirimler ve tuş yardımı eklendi; takip kopunca ekran boyu çizgi çekilmesi engellendi.
 
-### `hand_tracking_effects_cont.py`
+#### `hand_tracking_effects_cont.py`
 - **Performans:** Her çizgi parçası ve her parlama için tam ekran yeni görüntü oluşturuluyordu; çizim uzadıkça FPS hızla düşüyordu. Artık tüm parlamalar tek katmanda çizilip karede bir kez (yarı çözünürlükte) bulanıklaştırılıyor.
 - **Hayalet çizgiler:** Kaybolan el yeniden görününce eski yerinden çizgi/iz çekiyordu, düzeltildi.
 - İzlerin iki kez çizilip birikmesi (gölgelenme) kaldırıldı.
 - Silgi animasyonu her karede yeniden eklenmiyor (sınırlandı).
 - `T` ile iz aç/kapa eklendi; `S` ile kaydedilen görüntüde artık bilgi paneli yok.
 
-### `hand_tracking_like_starwars.py`
+#### `hand_tracking_like_starwars.py`
 - **Performans:** El başına ~50 ayrı bulanıklaştırma yerine karede tek bir (yarı çözünürlükte) bulanıklaştırma.
 - Ellerin sırası sabit; ışın renkleri kareden kareye zıplamıyor.
 - Jest algılama ortak, daha sağlam fonksiyonu kullanıyor; "Rock" jesti eklendi.
 
-### Proje
+#### Proje
 - `README.md` ve `requirements.txt` eklendi.
 - `.gitignore` indirilen model dosyasını ve kaydedilen `cizim_*.png` görüntülerini dışarıda bırakıyor.

@@ -72,9 +72,20 @@ def create_landmarker(num_hands: int = 2, det_conf: float = 0.6,
     return mp_vision.HandLandmarker.create_from_options(opts)
 
 
-def open_camera(index: int = 0, width: int = 1280, height: int = 720,
+def open_camera(index: int | str = 0, width: int = 1280, height: int = 720,
                 fps: int = 60) -> cv2.VideoCapture:
-    """Kamerayi ac; Windows'ta DirectShow daha hizli acilir."""
+    """
+    Kamerayi (index) ya da video dosyasini (yol) ac.
+    Windows'ta kamera icin DirectShow daha hizli acilir.
+    """
+    if isinstance(index, str):
+        if index.isdigit():
+            index = int(index)
+        else:
+            cap = cv2.VideoCapture(index)
+            if not cap.isOpened():
+                sys.exit(f"[HATA] Video dosyasi acilamadi: {index}")
+            return cap
     backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
     cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
