@@ -26,7 +26,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
       - name: Import kontrolu
-        run: python -c "import cv2, mediapipe; from mediapipe.tasks.python import vision; print(cv2.__version__, mediapipe.__version__)"
+        shell: bash
+        run: |
+          set +e
+          python -c "import cv2; print('cv2', cv2.__version__); import mediapipe; print('mediapipe', mediapipe.__version__); from mediapipe.tasks.python import vision" > import.log 2>&1
+          status=$?
+          cat import.log
+          if [ "$status" -ne 0 ]; then
+            msg=$(tail -n 30 import.log | tr -d '\r' | awk '{gsub(/%/,"%25"); printf "%s%%0A", $0}')
+            echo "::error title=import::$msg"
+          fi
+          exit $status
       - name: Testler
         shell: bash
         run: |
