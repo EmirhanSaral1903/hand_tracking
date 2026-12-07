@@ -36,6 +36,7 @@ Tüm efektler tek uygulamada; modlar arasında `1`–`5` tuşlarıyla geçilir.
 Jestler her modda çalışır, `G` tuşuyla kapatılabilir.
 
 - **Tek işaret parmağı** → havada yazı/çizim (hıza duyarlı fırça, varsayılan 15 sn sonra solar)
+- **İşaret + orta parmak (V işareti)** → kalem kalkık: imleç hareket eder ama çizmez. Harfler/kelimeler arasında boşluk bırakmak için kullanılır.
 - **Yumruk** → silgi
 - **Diğer** → seçili efekt modu
 
@@ -50,6 +51,7 @@ Jestler her modda çalışır, `G` tuşuyla kapatılabilir.
 | `H` | Bilgi panelini (HUD) gizle/göster |
 | `C` | Çizimi temizle |
 | `S` | Ekran görüntüsü kaydet (`cizim_*.png`, HUD olmadan) |
+| `V` | Video kaydını başlat/durdur (`kayit_*.mp4`, HUD olmadan) |
 | `Q` / `ESC` | Çıkış |
 
 ## Komut satırı ayarları
@@ -58,6 +60,7 @@ Jestler her modda çalışır, `G` tuşuyla kapatılabilir.
 python main.py --help
 python main.py --mode 1 --camera 1 --width 960 --height 540
 python main.py --camera video.mp4 --no-mirror
+python main.py --record          # açılışta video kaydına başla
 ```
 
 | Argüman | Varsayılan | Açıklama |
@@ -72,9 +75,16 @@ python main.py --camera video.mp4 --no-mirror
 | `--palette` | `Neon` | Başlangıç paleti: `Neon`, `Ates`, `Matrix`, `Plazma` |
 | `--draw-life` | `15` | Çizimlerin ekranda kalma süresi (sn) |
 | `--no-draw` / `--no-trail` / `--no-hud` | kapalı | Çizimi / parmak izini / HUD'u kapalı başlat |
-| `--save-dir` | script klasörü | `S` ile kaydedilen görüntülerin klasörü |
+| `--save-dir` | script klasörü | Ekran görüntüsü (`S`) ve video (`V`) kayıt klasörü |
+| `--record` | kapalı | Video kaydı açık başlasın |
+| `--no-thread` | kapalı | Kamera/takibi ana iş parçacığında çalıştır (hata ayıklama için) |
 
 ## Yapılan iyileştirmeler
+
+### Akıcılık, kalem kaldırma ve video kaydı (v3)
+- **Arka planda görüntü hattı:** Kamera okuma ve el takibi ayrı bir iş parçacığında çalışıyor; ana iş parçacığı bir kareyi çizerken sonraki kare işleniyor. Her kare kendi el verisiyle geldiği için efektler kaymıyor. Testte (15 ms takip süresiyle) işlenen kare hızı ~22 FPS'ten ~48 FPS'e çıktı. Hatalar ana iş parçacığına iletiliyor; `--no-thread` ile eski davranışa dönülebiliyor.
+- **Kalem kaldırma jesti:** V işareti (işaret + orta parmak) imleci çizmeden hareket ettiriyor; tekrar tek parmağa geçince yeni çizgi kopuk başlıyor. Artık harfler ve kelimeler birbirine bağlanmadan yazılabiliyor.
+- **Video kaydı:** `V` tuşu ya da `--record` ile HUD'suz MP4 kaydı. İşlenen FPS dalgalansa da kareler zamana göre tekrarlanıp atlandığı için video gerçek hızda oynuyor. Kayıt sırasında ekranda yanıp sönen `REC` sayacı görünüyor; uygulama kapanırken kayıt otomatik kapatılıyor.
 
 ### Birleşik uygulama ve komut satırı (v2)
 - Üç ayrı script (`hand_tracking_like_starwars.py`, `hand_tracking_effects_cont.py`, `hand_tracking_effects_maybetter.py`) tek bir `main.py` altında birleştirildi. Her birinin efektleri artık 1–5 arasındaki modlardan biri; eski dosyalar git geçmişinde duruyor.

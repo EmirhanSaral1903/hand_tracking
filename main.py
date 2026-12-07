@@ -9,11 +9,12 @@ Efekt modlari (1-5):
   5 Iz        — parmak uclari ekranda sonumlenen iz birakir
 
 Jestler (G ile ac/kapa):
-  Tek isaret parmagi -> havada yazi/cizim
-  Yumruk             -> silgi
+  Tek isaret parmagi        -> havada yazi/cizim
+  Isaret + orta (V isareti) -> kalem kalkik: imlec hareket eder, cizmez
+  Yumruk                    -> silgi
 
 Klavye:  1-5 mod | R palet | T parmak izi | G jestle cizim | H HUD
-         C temizle | S kaydet | Q/ESC cikis
+         C temizle | S ekran goruntusu | V video kaydi | Q/ESC cikis
 
 Ornek:   python main.py --mode 3 --camera 1 --width 960 --height 540
 """
@@ -23,7 +24,9 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import queue
 import random
+import threading
 import time
 from collections import deque
 from datetime import datetime
@@ -53,6 +56,7 @@ INTER_HAND_PAIRS = ((4, 4), (8, 8), (12, 12), (16, 16), (20, 20), (4, 8), (8, 4)
 
 GESTURE_BADGES = {
     "draw":   ("YAZI",  (0, 255, 180)),
+    "hover":  ("KALEM KALKIK", (230, 230, 230)),
     "erase":  ("SILGI", (0, 80, 255)),
     "normal": ("EFEKT", (180, 210, 255)),
 }
@@ -69,6 +73,7 @@ MAX_DRAW_JUMP  = 160
 SMOOTH_ALPHA   = 0.65
 ACC_DECAY      = 0.85
 MAX_PARTICLES  = 600
+REC_FPS        = 30      # video kaydi FPS'i (gercek zamanli hiz korunur)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -102,7 +107,11 @@ def parse_args(argv=None):
     g.add_argument("--no-draw", action="store_true", help="jestle cizim/silgi kapali baslasin")
     g.add_argument("--no-trail", action="store_true", help="parmak izi kapali baslasin")
     g.add_argument("--no-hud", action="store_true", help="bilgi paneli gizli baslasin")
-    g.add_argument("--save-dir", default=BASE_DIR, help="S ile kaydedilen goruntulerin klasoru")
+    g.add_argument("--save-dir", default=BASE_DIR,
+                   help="ekran goruntusu (S) ve video (V) kayit klasoru")
+    g.add_argument("--record", action="store_true", help="video kaydi acik baslasin")
+    g.add_argument("--no-thread", action="store_true",
+                   help="kamera/takibi ana is parcaciginda calistir (hata ayiklama icin)")
 
     args = p.parse_args(argv)
     for name in ("det_conf", "track_conf"):
@@ -156,11 +165,16 @@ class Glow:
 #  JEST
 # ═══════════════════════════════════════════════════════════════════════════
 def classify_action(fs):
-    """'draw' = yalnizca isaret acik, 'erase' = yumruk, 'normal' = diger."""
+    """
+    'draw'  = yalnizca isaret acik, 'hover' = isaret + orta acik (kalem kalkik),
+    'erase' = yumruk, 'normal' = diger.
+    """
     if not any(fs[1:]):
         return "erase"
     if fs[1] and not (fs[2] or fs[3] or fs[4]):
         return "draw"
+    if fs[1] and fs[2] and not (fs[3] or fs[4]):
+        return "hover"                         # kalem kalkik
     return "normal"
 
 
@@ -270,6 +284,71 @@ class DrawLayer:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  GORUNTU HATTI — kamera okuma + el takibi arka planda
+#  Ana is parcacigi bir kareyi cizerken sonraki kare okunup isleniyor.
+#  Her kare kendi el verisiyle birlikte gelir (efektler kaymaz).
+# ═══════════════════════════════════════════════════════════════════════════
+class FramePipeline:
+    def __init__(self, cap, detector, mirror=True, threaded=True):
+        self.cap, self.detector, self.mirror = cap, detector, mirror
+        self.ts = Timestamp()
+        self.error = None
+        self._q = queue.Queue(maxsize=1)
+        self._stop = threading.Event()
+        self._thread = None
+        if threaded:
+            self._thread = threading.Thread(target=self._run, name="tracker", daemon=True)
+            self._thread.start()
+
+    def _process(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            return None
+        if self.mirror:
+            frame = cv2.flip(frame, 1)
+        return frame, detect_hands(self.detector, frame, self.ts)
+
+    def _put(self, item):
+        while not self._stop.is_set():
+            try:
+                self._q.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                pass
+
+    def _run(self):
+        try:
+            while not self._stop.is_set():
+                item = self._process()
+                self._put(item)
+                if item is None:
+                    return
+        except Exception as exc:   # hatayi ana is parcacigina ilet
+            self.error = exc
+            self._put(None)
+
+    def get(self):
+        """(kare, eller) ya da kaynak bittiyse None."""
+        if self._thread is None:
+            return self._process()
+        while True:
+            try:
+                item = self._q.get(timeout=0.5)
+            except queue.Empty:
+                if self._thread.is_alive():
+                    continue
+                item = None
+            if item is None and self.error is not None:
+                raise self.error
+            return item
+
+    def stop(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=3)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  UYGULAMA
 # ═══════════════════════════════════════════════════════════════════════════
 class HandFX:
@@ -277,7 +356,7 @@ class HandFX:
         self.args = args
         self.detector = create_landmarker(args.hands, args.det_conf, track_conf=args.track_conf)
         self.cap = open_camera(args.camera, args.width, args.height, args.fps)
-        self.ts = Timestamp()
+        self.pipe = None   # run() icinde baslatilir
         self.fps = FPSCounter(20)
         self.stab = GestureStabilizer(5)
         self.glow = Glow()
@@ -297,6 +376,10 @@ class HandFX:
         self.erase_anim = []
         self.last_erase_anim = 0.0
         self.notifications = deque()
+        self.rec = None            # cv2.VideoWriter
+        self.rec_path = ""
+        self.rec_start = 0.0
+        self.rec_frames = 0
 
     @property
     def pal(self):
@@ -431,6 +514,18 @@ class HandFX:
         cv2.circle(canvas, tip, 5, (255, 255, 255), -1, cv2.LINE_AA)
         cv2.circle(canvas, tip, 5, self.pal["draw"], 2, cv2.LINE_AA)
 
+    def handle_hover(self, canvas, key, pts, now):
+        """Kalem kalkik: imlec takip eder ama cizmez; sonraki cizgi kopuk baslar."""
+        ema = self.ema.setdefault(key, EMA())
+        tip, _ = ema.update(*pts[8], now)
+        self.last_draw_pt.pop(key, None)
+        col = self.pal["draw"]
+        cv2.circle(canvas, tip, 10, col, 1, cv2.LINE_AA)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            cv2.line(canvas, (tip[0] + dx * 5, tip[1] + dy * 5),
+                     (tip[0] + dx * 15, tip[1] + dy * 15), col, 1, cv2.LINE_AA)
+        cv2.circle(canvas, tip, 2, (255, 255, 255), -1, cv2.LINE_AA)
+
     def stop_draw(self, key):
         self.last_draw_pt.pop(key, None)
         if key in self.ema:
@@ -497,7 +592,7 @@ class HandFX:
             put_text(canvas, lbl, (wx - tw // 2 + 8, wy + 41), 0.52, col)
             put_text(canvas, label[0], (wx - 6, wy + 18), 0.55, (160, 160, 220))
 
-        put_text(canvas, "1-5:Mod  R:Palet  T:Iz  G:Cizim  H:HUD  C:Temizle  S:Kaydet  Q:Cikis",
+        put_text(canvas, "1-5:Mod  R:Palet  T:Iz  G:Cizim  H:HUD  C:Temizle  S:Foto  V:Video  Q:Cikis",
                  (10, H - 8), 0.42, (100, 130, 150))
 
         if self.draw_layer.segments:
@@ -536,6 +631,11 @@ class HandFX:
             self.notify("Cizim temizlendi!", (0, 100, 255))
         elif key in (ord("s"), ord("S")):
             self.save(clean)
+        elif key in (ord("v"), ord("V")):
+            if self.rec is None:
+                self.start_recording(clean.shape)
+            else:
+                self.stop_recording()
         return True
 
     def save(self, img):
@@ -547,27 +647,71 @@ class HandFX:
         else:
             self.notify("Kaydetme basarisiz!", (0, 0, 255))
 
+    # ── Video kaydi ──────────────────────────────────────────────────────
+    def start_recording(self, shape):
+        os.makedirs(self.args.save_dir, exist_ok=True)
+        h, w = shape[:2]
+        path = os.path.join(self.args.save_dir, f"kayit_{datetime.now():%Y%m%d_%H%M%S}.mp4")
+        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), REC_FPS, (w, h))
+        if not writer.isOpened():
+            self.notify("Video kaydi baslatilamadi!", (0, 0, 255))
+            return
+        self.rec, self.rec_path = writer, path
+        self.rec_start, self.rec_frames = time.perf_counter(), 0
+        self.notify("Kayit basladi", (0, 0, 255))
+        print("Kayit basladi:", path)
+
+    def write_recording(self, frame, now):
+        """Islenen FPS dalgalansa da video gercek hizda oynasin diye kareler
+        zamana gore tekrarlanir / atlanir."""
+        due = int((now - self.rec_start) * REC_FPS) + 1
+        for _ in range(min(due - self.rec_frames, REC_FPS)):
+            self.rec.write(frame)
+        self.rec_frames = max(self.rec_frames, due)
+
+    def stop_recording(self):
+        if self.rec is None:
+            return
+        self.rec.release()
+        self.rec = None
+        secs = self.rec_frames / REC_FPS
+        self.notify(f"Video kaydedildi ({secs:.0f} sn)", (0, 230, 100))
+        print(f"Video kaydedildi ({secs:.1f} sn):", self.rec_path)
+
+    def draw_rec_indicator(self, canvas, now):
+        W = canvas.shape[1]
+        secs = int(now - self.rec_start)
+        if int(now * 2) % 2 == 0:   # yanip sonen nokta
+            cv2.circle(canvas, (W - 120, 28), 8, (0, 0, 255), -1, cv2.LINE_AA)
+        put_text(canvas, f"REC {secs // 60:02d}:{secs % 60:02d}", (W - 105, 35), 0.6, (0, 0, 255), 2)
+
     # ── Ana dongu ────────────────────────────────────────────────────────
     def run(self):
         print("Hand FX basladi — Q / ESC ile cik.  (Ayarlar: python main.py --help)")
+        self.pipe = FramePipeline(self.cap, self.detector, not self.args.no_mirror,
+                                  threaded=not self.args.no_thread)
+        self.recorded_once = False
         try:
             while self.step():
                 pass
         finally:
+            self.pipe.stop()
+            self.stop_recording()
             self.cap.release()
             cv2.destroyAllWindows()
             self.detector.close()
             print("Kapatildi.")
 
     def step(self) -> bool:
-        ok, frame = self.cap.read()
-        if not ok:
+        item = self.pipe.get()
+        if item is None:
             print("[HATA] Kamera goruntusu alinamiyor!")
             return False
-        if not self.args.no_mirror:
-            frame = cv2.flip(frame, 1)
+        frame, hands = item
         now = time.perf_counter()
-        hands = detect_hands(self.detector, frame, self.ts)
+        if self.args.record and not self.recorded_once:   # --record
+            self.recorded_once = True
+            self.start_recording(frame.shape)
 
         if self.acc is None or self.acc.shape != frame.shape:
             self.acc = np.zeros_like(frame)
@@ -590,6 +734,8 @@ class HandFX:
 
             if action == "draw":
                 self.handle_draw(canvas, key, pts, now)
+            elif action == "hover":
+                self.handle_hover(canvas, key, pts, now)
             else:
                 self.stop_draw(key)
                 if action == "erase":
@@ -613,11 +759,15 @@ class HandFX:
         self.glow.apply(canvas)
         self.render_particles(canvas)
         self.draw_erase_anim(canvas, now)
-        clean = canvas.copy()   # "S" ile HUD'suz kayit
+        clean = canvas.copy()   # "S" / "V" ile HUD'suz kayit
+        if self.rec is not None:
+            self.write_recording(clean, now)
 
         fps = self.fps.tick()
         if self.hud_on:
             self.draw_hud(canvas, fps, hands, actions, names, now)
+        if self.rec is not None:
+            self.draw_rec_indicator(canvas, now)
         self.draw_notifications(canvas, now)
         cv2.imshow(WINDOW, canvas)
 
