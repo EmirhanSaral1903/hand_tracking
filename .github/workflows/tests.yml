@@ -29,7 +29,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          python -c "import cv2; print('cv2', cv2.__version__); import mediapipe; print('mediapipe', mediapipe.__version__); from mediapipe.tasks.python import vision" > import.log 2>&1
+          python -c "import hand_common, cv2, mediapipe, sounddevice; print('cv2', cv2.__version__, 'mediapipe', mediapipe.__version__, 'ses:', getattr(sounddevice, 'UNAVAILABLE_REASON', 'var'))" > import.log 2>&1
           status=$?
           cat import.log
           if [ "$status" -ne 0 ]; then
