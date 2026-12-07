@@ -18,7 +18,33 @@ import urllib.request
 from collections import deque
 
 import cv2
-import mediapipe as mp
+
+
+def _guard_sounddevice():
+    """
+    MediaPipe import sirasinda sounddevice'i yukler. Ses sunucusu olmayan
+    Linux'ta (sunucular, CI) bu import PortAudioError firlatir ve MediaPipe
+    hic yuklenemez. Boyle durumda yerine bos bir modul koyariz: el takibi
+    calisir, yalnizca mikrofon ozelligi (A) kullanilamaz.
+    """
+    try:
+        import sounddevice  # noqa: F401
+    except Exception as exc:
+        import types
+        reason = f"{exc.__class__.__name__}: {exc}"
+
+        def _unavailable(*_a, **_k):
+            raise OSError(f"sounddevice kullanilamiyor ({reason})")
+
+        stub = types.ModuleType("sounddevice")
+        stub.InputStream = _unavailable
+        stub.UNAVAILABLE_REASON = reason
+        sys.modules["sounddevice"] = stub
+
+
+_guard_sounddevice()
+
+import mediapipe as mp  # noqa: E402
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision as mp_vision
 
