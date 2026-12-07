@@ -22,9 +22,16 @@ import mediapipe as mp
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision as mp_vision
 
-# ─── Model ──────────────────────────────────────────────────────────────────
-BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "hand_landmarker.task")
+# ─── Klasorler / model ──────────────────────────────────────────────────────
+# PyInstaller ile .exe yapildiginda: gomulu dosyalar _MEIPASS'ta, kullanici
+# verisi (kayitlar, config.json) .exe'nin yanindaki klasorde durur.
+FROZEN       = getattr(sys, "frozen", False)
+BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
+RESOURCE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)
+DATA_DIR     = os.path.dirname(os.path.abspath(sys.executable)) if FROZEN else BASE_DIR
+MODEL_NAME   = "hand_landmarker.task"
+_BUNDLED     = os.path.join(RESOURCE_DIR, MODEL_NAME)
+MODEL_PATH   = _BUNDLED if os.path.exists(_BUNDLED) else os.path.join(DATA_DIR, MODEL_NAME)
 MODEL_URL  = ("https://storage.googleapis.com/mediapipe-models/"
               "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
 

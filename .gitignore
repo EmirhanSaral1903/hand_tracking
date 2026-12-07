@@ -184,3 +184,7 @@ hand_landmarker.task
 hand_landmarker.task.part
 cizim_*.png
 kayit_*.mp4
+config.json
+config.json.tmp
+*.gif
+!docs/*.gif
